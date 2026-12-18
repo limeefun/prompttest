@@ -100,3 +100,33 @@ def test_pretty_and_junit_escape_special_characters():
     assert "suite &amp; co" in xml or "suite & co" not in xml.split("output", 1)[0]
     assert "case &lt;one&gt;" in xml
     assert "&amp;" in xml
+
+
+def test_junit_replaces_only_characters_disallowed_by_xml_10():
+    from xml.etree import ElementTree
+
+    fragment = "line\t\n\r café 😀 & < >"
+    invalid = "\0\x1b\ud800\ufffe\uffff"
+    message = invalid + fragment
+    clean = "\ufffd" * len(invalid)
+    result = RunResult([
+        CaseResult(
+            suite=invalid + "suite", case=invalid + "fail", status="fail", path="x.yaml",
+            output=message, assertions=[AssertionResult("equals", False, message)],
+        ),
+        CaseResult(suite=invalid + "suite", case="error", status="error",
+                   path="x.yaml", error=message),
+        CaseResult(suite=invalid + "suite", case="skip", status="skip",
+                   path="x.yaml", skip_reason=message),
+    ])
+    stream = StringIO()
+    render_junit(result, stream=stream)
+    suite = ElementTree.fromstring(stream.getvalue()).find("testsuite")
+    assert suite.attrib["name"] == clean + "suite"
+    fail, error, skipped = suite.findall("testcase")
+    assert fail.attrib["name"] == clean + "fail"
+    assert fail.attrib["classname"] == clean + "suite"
+    assert fail.find("failure").attrib["message"] == "equals: " + clean + fragment
+    assert clean + fragment.replace("\r", "\n") in fail.find("failure").text
+    assert error.find("error").attrib["message"] == clean + fragment
+    assert skipped.find("skipped").attrib["message"] == clean + fragment
