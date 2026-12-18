@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import sys
 import xml.etree.ElementTree as ET
 from collections import defaultdict
@@ -135,6 +136,10 @@ def render_json(result: RunResult, *, stream: TextIO | None = None) -> None:
     stream.write("\n")
 
 
+# XML 1.0 permits tab, LF, CR, and the listed Unicode scalar ranges.
+_XML10_INVALID = re.compile(r"[^\x09\x0A\x0D\x20-\uD7FF\uE000-\uFFFD\U00010000-\U0010FFFF]")
+
+
 def render_junit(result: RunResult, *, stream: TextIO | None = None) -> None:
     stream = stream or sys.stdout
     testsuites = ET.Element(
@@ -208,6 +213,13 @@ def render_junit(result: RunResult, *, stream: TextIO | None = None) -> None:
             elif item.status == "skip":
                 attrs = {"message": item.skip_reason} if item.skip_reason else {}
                 ET.SubElement(case_el, "skipped", attrs)
+
+    # ElementTree escapes markup, but it does not replace these characters.
+    for element in testsuites.iter():
+        if element.text is not None:
+            element.text = _XML10_INVALID.sub("\ufffd", element.text)
+        for name, value in element.attrib.items():
+            element.set(name, _XML10_INVALID.sub("\ufffd", value))
 
     tree = ET.ElementTree(testsuites)
     ET.indent(tree, space="  ")
